@@ -187,6 +187,7 @@ class PacerDummyData {
   static final Map<String, String> _demoMemberRoleOverrides = {};
   static final List<Activity> _customDemoActivities = [];
   static final Set<String> _deletedDemoActivityIds = {};
+  static final Map<String, List<RutePoint>> _customDemoRoutes = {};
   static final List<Challenge> _customDemoChallenges = [];
   static Map<String, PartisipasiChallenge>? _demoParticipationsState;
   static List<AppNotification>? _demoNotificationsState;
@@ -198,15 +199,38 @@ class PacerDummyData {
       if (!_deletedDemoActivityIds.contains(a.id)) a,
   ];
 
-  static void recordDemoActivity(Activity activity) {
+  static void recordDemoActivity(
+    Activity activity, {
+    List<RutePoint> routePoints = const [],
+  }) {
     _deletedDemoActivityIds.remove(activity.id);
     _customDemoActivities.removeWhere((a) => a.id == activity.id);
     _customDemoActivities.insert(0, activity);
+    if (routePoints.isNotEmpty) {
+      _customDemoRoutes[activity.id] = List<RutePoint>.from(routePoints);
+    }
     recordDemoActivityProgress(activity);
   }
 
+  static void enrichDemoActivityHeartRate(
+    String id, {
+    int? avgHrBpm,
+    int? maxHrBpm,
+  }) {
+    final idx = _customDemoActivities.indexWhere((a) => a.id == id);
+    if (idx < 0) return;
+    final curr = _customDemoActivities[idx];
+    _customDemoActivities[idx] = curr.copyWith(
+      avgHrBpm: avgHrBpm ?? curr.avgHrBpm,
+      maxHrBpm: maxHrBpm ?? curr.maxHrBpm,
+    );
+  }
+
+  static List<RutePoint>? demoRouteFor(String id) => _customDemoRoutes[id];
+
   static void deleteDemoActivity(String id) {
     _customDemoActivities.removeWhere((a) => a.id == id);
+    _customDemoRoutes.remove(id);
     _deletedDemoActivityIds.add(id);
   }
 
@@ -220,6 +244,7 @@ class PacerDummyData {
     _demoRemovedMembers.clear();
     _demoMemberRoleOverrides.clear();
     _customDemoActivities.clear();
+    _customDemoRoutes.clear();
     _deletedDemoActivityIds.clear();
     _customDemoChallenges.clear();
     _demoParticipationsState = null;

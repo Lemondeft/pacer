@@ -16,15 +16,20 @@ import 'package:pacer/src/sync/sync_engine.dart';
 import 'package:pacer/src/tracking/activity_classifier.dart';
 import 'package:pacer/src/tracking/motion_sensors.dart';
 import 'package:pacer/src/ui/app_strings.dart';
+import 'package:pacer/src/wearables/ble_heart_rate_provider.dart';
+import 'package:pacer/src/wearables/health_connect_provider.dart';
+import 'package:pacer/src/wearables/wearable_models.dart';
+import 'package:pacer/src/wearables/wearable_sync_service.dart';
 
 /// Foreground GPS run recorder (DFD 2.0 tracking). Offline-first & crash-safe.
 ///
 /// Lifecycle: [start] creates an offline local draft row with a client UUID,
 /// filters incoming GPS fixes through Layer 1 [GpsSanitizer], fuses Layer 2/3 OS
 /// motion & targeted 25 Hz accelerometer bursts every 30 s through Layer 4
-/// [ActivityMismatchMonitor], incremental checkpoints persist points every 5
-/// fixes/seconds; [pause]/[resume] freeze fixes, clock, and sensors; [finish]
-/// atomically commits activity + cadence + route points locally and triggers sync.
+/// [ActivityMismatchMonitor], streams optional BLE Heart Rate, incremental
+/// checkpoints persist points every 5 fixes/seconds; [pause]/[resume] freeze
+/// fixes, clock, and sensors; [finish] atomically commits activity + cadence +
+/// HR + route points locally and triggers sync + optional Health Connect export.
 class RunRecorder extends ChangeNotifier {
   static const double maxAccuracyM = DetectionThresholds.maxGpsAccuracyMeters;
   static const int distanceFilterM = 5;
@@ -38,6 +43,8 @@ class RunRecorder extends ChangeNotifier {
   final SyncEngine? _syncOverride;
   final Future<String?> Function()? _resolveUserId;
   final MotionSensorProvider _sensors;
+  final BleHeartRateProvider? _hrOverride;
+  final HealthConnectProvider? _hcOverride;
   final bool _gpsStreamEnabled;
 
   RunRecorder({
@@ -45,19 +52,26 @@ class RunRecorder extends ChangeNotifier {
     SyncEngine? sync,
     Future<String?> Function()? userIdProvider,
     MotionSensorProvider? sensors,
+    BleHeartRateProvider? hrProvider,
+    HealthConnectProvider? healthConnectProvider,
     bool enableGpsStream = true,
   }) : _storeOverride = store,
        _syncOverride = sync,
        _resolveUserId = userIdProvider,
        _sensors = sensors ?? PlatformMotionSensorProvider(),
+       _hrOverride = hrProvider,
+       _hcOverride = healthConnectProvider,
        _gpsStreamEnabled = enableGpsStream;
 
   LocalStore get _store => _storeOverride ?? LocalStore.instance;
   SyncEngine get _sync => _syncOverride ?? SyncEngine.instance;
+  BleHeartRateProvider get _hrProvider =>
+      _hrOverride ?? BleHeartRateManager.instance.provider;
 
   StreamSubscription<Position>? _sub;
   StreamSubscription<OsMotionEvent>? _osMotionSub;
   StreamSubscription<int>? _stepsSub;
+  StreamSubscription<HeartRateSample>? _hrSub;
   Timer? _simTimer;
   Timer? _classificationTimer;
   bool _simMode = false;
@@ -72,6 +86,10 @@ class RunRecorder extends ChangeNotifier {
   bool _hasStepEvents = false;
   int _windowSteps = 0;
   int _totalSteps = 0;
+  int? _liveHrBpm;
+  int _hrSum = 0;
+  int _hrCount = 0;
+  int? _maxHrBpm;
   bool _burstInFlight = false;
   final Set<int> _pauseBreakIndices = <int>{};
   bool _needsBreakOnNextFix = false;
@@ -107,6 +125,11 @@ class RunRecorder extends ChangeNotifier {
   String? get error => _error;
   String? get aktivitasId => _aktivitasId;
   String get jenis => _jenis;
+  int? get liveHrBpm => _liveHrBpm;
+  int? get avgHrBpm => _hrCount > 0 ? (_hrSum / _hrCount).round() : null;
+  int? get maxHrBpm => _maxHrBpm;
+  bool get hasConnectedHrSensor =>
+      _hrProvider.connectionState == BleConnectionState.connected;
 
   ActivityMismatch? get activeMismatch => _mismatchMonitor.activeMismatch;
 
@@ -166,6 +189,10 @@ class RunRecorder extends ChangeNotifier {
     _hasStepEvents = false;
     _windowSteps = 0;
     _totalSteps = 0;
+    _liveHrBpm = null;
+    _hrSum = 0;
+    _hrCount = 0;
+    _maxHrBpm = null;
     _burstInFlight = false;
     _pauseBreakIndices.clear();
     _needsBreakOnNextFix = false;
@@ -183,10 +210,27 @@ class RunRecorder extends ChangeNotifier {
     } else {
       _subscribeSensorStreams();
     }
+    _subscribeHrStream();
     _classificationTimer = Timer.periodic(
       classificationInterval,
       (_) => unawaited(_evaluateCurrentWindow()),
     );
+  }
+
+  void _subscribeHrStream() {
+    _hrSub?.cancel();
+    _liveHrBpm = _hrProvider.latestBpm;
+    _hrSub = _hrProvider.bpmStream.listen((sample) {
+      if (_disposed || !_recording) return;
+      _liveHrBpm = sample.bpm;
+      _hrSum += sample.bpm;
+      _hrCount++;
+      final currMax = _maxHrBpm;
+      if (currMax == null || sample.bpm > currMax) {
+        _maxHrBpm = sample.bpm;
+      }
+      notifyListeners();
+    });
   }
 
   Future<void> _initMobileSensors() async {
@@ -224,6 +268,8 @@ class RunRecorder extends ChangeNotifier {
     _osMotionSub = null;
     _stepsSub?.cancel();
     _stepsSub = null;
+    _hrSub?.cancel();
+    _hrSub = null;
     unawaited(_sensors.stopMonitoring());
   }
 
@@ -676,6 +722,7 @@ class RunRecorder extends ChangeNotifier {
         speed: p.speed < 0 ? null : p.speed,
         alt: p.altitude,
         at: p.timestamp,
+        hrBpm: _liveHrBpm,
       ),
     );
     final pendingPts = _fixes.length - _checkpointedCount;
@@ -709,6 +756,7 @@ class RunRecorder extends ChangeNotifier {
             elevasiM: _fixes[i].alt,
             kecepatanMs: _fixes[i].speed,
             direkamAt: _fixes[i].at,
+            hrBpm: _fixes[i].hrBpm,
           ),
       ];
       await _store.checkpointDraft(
@@ -785,6 +833,8 @@ class RunRecorder extends ChangeNotifier {
       final totalDurationS = elapsed.inSeconds;
       final startAt = _mulaiAt ?? selesai.subtract(elapsed);
       final cadence = liveCadenceSpm;
+      final recordedAvgHr = avgHrBpm;
+      final recordedMaxHr = maxHrBpm;
       final mismatch = _mismatchMonitor.activeMismatch;
       final initialValidationStatus = mismatch == null
           ? null
@@ -803,6 +853,7 @@ class RunRecorder extends ChangeNotifier {
             elevasiM: _fixes[i].alt,
             kecepatanMs: _fixes[i].speed,
             direkamAt: _fixes[i].at,
+            hrBpm: _fixes[i].hrBpm,
           ),
       ];
       final totalDist = _distanceM;
@@ -811,7 +862,7 @@ class RunRecorder extends ChangeNotifier {
       final anchorLat = _fixes.isNotEmpty ? _fixes.first.lat : _anchorLat;
       final anchorLng = _fixes.isNotEmpty ? _fixes.first.lng : _anchorLng;
 
-      await _store.finalizeRunAtomic(
+      final finalized = await _store.finalizeRunAtomic(
         id: id,
         userId: uid,
         jenis: sport,
@@ -825,6 +876,8 @@ class RunRecorder extends ChangeNotifier {
         validationStatus: initialValidationStatus,
         cadenceSpm: cadence,
         osMotionSummary: motionSummary,
+        avgHrBpm: recordedAvgHr,
+        maxHrBpm: recordedMaxHr,
       );
 
       PacerCache.instance.invalidatePrefix('activities_');
@@ -833,6 +886,24 @@ class RunRecorder extends ChangeNotifier {
       if (uid != PacerDummyData.demoUserId) {
         await _sync.refreshCounts(userId: uid);
         unawaited(_sync.triggerSync(userId: uid));
+        final profile = await _store.getProfile(uid);
+        final calories = estimateCaloriesKcal(
+          jenis: sport,
+          durasiS: totalDurationS,
+          jarakM: totalDist,
+          weightKg: profile?.beratKg ?? 65,
+        );
+        unawaited(
+          WearableSyncService(
+            provider: _hcOverride,
+            store: _store,
+            sync: _sync,
+          ).exportToHealthConnectIfEnabled(
+            activity: finalized,
+            routePoints: points,
+            caloriesKcal: calories,
+          ),
+        );
       }
 
       _simMode = false;
@@ -864,6 +935,10 @@ class RunRecorder extends ChangeNotifier {
         suggestedSport: mismatch?.suggestedJenis,
         validationStatus: initialValidationStatus,
         cadenceSpm: cadence,
+        avgHrBpm: recordedAvgHr,
+        maxHrBpm: recordedMaxHr,
+        source: finalized.source,
+        sourceApp: finalized.sourceApp,
       );
     } finally {
       _finishing = false;
@@ -896,12 +971,14 @@ class _Fix {
   final double? speed;
   final double alt;
   final DateTime at;
+  final int? hrBpm;
   const _Fix({
     required this.lat,
     required this.lng,
     required this.speed,
     required this.alt,
     required this.at,
+    this.hrBpm,
   });
 }
 
@@ -919,6 +996,10 @@ class RunSummary {
   final String? suggestedSport;
   final String? validationStatus;
   final int? cadenceSpm;
+  final int? avgHrBpm;
+  final int? maxHrBpm;
+  final String source;
+  final String? sourceApp;
   const RunSummary({
     required this.aktivitasId,
     required this.jenis,
@@ -932,5 +1013,9 @@ class RunSummary {
     this.suggestedSport,
     this.validationStatus,
     this.cadenceSpm,
+    this.avgHrBpm,
+    this.maxHrBpm,
+    this.source = ActivitySource.pacer,
+    this.sourceApp,
   });
 }

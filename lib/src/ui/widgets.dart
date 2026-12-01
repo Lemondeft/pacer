@@ -365,6 +365,8 @@ class RunSessionCard extends StatelessWidget {
   final SyncState? syncState;
   final String? validationStatus;
   final String? suggestedSport;
+  final String? sourceLabel;
+  final int? avgHrBpm;
   final VoidCallback? onTap;
   final VoidCallback? onDelete;
   const RunSessionCard({
@@ -378,6 +380,8 @@ class RunSessionCard extends StatelessWidget {
     this.syncState,
     this.validationStatus,
     this.suggestedSport,
+    this.sourceLabel,
+    this.avgHrBpm,
     this.onTap,
     this.onDelete,
   });
@@ -428,6 +432,17 @@ class RunSessionCard extends StatelessWidget {
               children: [
                 Row(
                   children: [
+                    if (sourceLabel != null && sourceLabel!.isNotEmpty) ...[
+                      Tooltip(
+                        message: sourceLabel!,
+                        child: Icon(
+                          Icons.watch_outlined,
+                          size: 13,
+                          color: scheme.brandAccent,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                    ],
                     Flexible(
                       child: Text(
                         date,
@@ -436,6 +451,29 @@ class RunSessionCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
+                    if (avgHrBpm != null) ...[
+                      const SizedBox(width: 6),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.favorite,
+                            size: 11,
+                            color: PacerColors.errorRed,
+                          ),
+                          const SizedBox(width: 2),
+                          Text(
+                            '$avgHrBpm',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: scheme.muted,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                     if (showBadge) ...[
                       const SizedBox(width: 6),
                       SyncStateChip(state: syncState!),

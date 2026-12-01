@@ -7,6 +7,10 @@ import 'package:pacer/src/ui/pacer_logo.dart';
 import 'package:pacer/src/ui/widgets.dart';
 
 void main() {
+  Finder heroStreakCount(String countText) => find.byWidgetPredicate(
+    (w) => w is Text && w.data == countText && w.style?.fontSize == 56,
+  );
+
   Widget wrapDark(Widget child) {
     return MaterialApp(
       theme: PacerTheme.dark(),
@@ -27,7 +31,7 @@ void main() {
         ),
       );
 
-      expect(find.text('7'), findsOneWidget);
+      expect(heroStreakCount('7'), findsOneWidget);
       expect(find.text('HARI BERUNTUN'), findsOneWidget);
       // Weekday letters Sen, Sel, Rab, Kam, Jum, Sab, Min
       expect(find.text('Sen'), findsOneWidget);
@@ -46,7 +50,7 @@ void main() {
         ),
       );
 
-      expect(find.text('2'), findsOneWidget);
+      expect(heroStreakCount('2'), findsOneWidget);
       expect(find.text('HARI BERUNTUN'), findsOneWidget);
     });
   });
@@ -250,7 +254,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('3'), findsOneWidget);
+      expect(heroStreakCount('3'), findsOneWidget);
       expect(find.text('Ice Mist Runners'), findsOneWidget);
       expect(find.text('START'), findsOneWidget);
       expect(tester.takeException(), isNull);

@@ -281,6 +281,11 @@ class MemoryLocalStore implements LocalStore {
     String? validationStatus,
     int? cadenceSpm,
     Map<String, dynamic>? osMotionSummary,
+    int? avgHrBpm,
+    int? maxHrBpm,
+    String source = ActivitySource.pacer,
+    String? sourceApp,
+    String? externalId,
   }) async {
     final activity = Activity(
       id: id,
@@ -295,6 +300,11 @@ class MemoryLocalStore implements LocalStore {
       validationStatus: validationStatus,
       cadenceSpm: cadenceSpm,
       osMotionSummary: osMotionSummary,
+      avgHrBpm: avgHrBpm,
+      maxHrBpm: maxHrBpm,
+      source: source,
+      sourceApp: sourceApp,
+      externalId: externalId,
     );
     _activities[id] = LocalActivity(
       activity: activity,
@@ -314,6 +324,93 @@ class MemoryLocalStore implements LocalStore {
       payload: activity.toJson(),
     );
     return activity;
+  }
+
+  @override
+  Future<Activity?> findActivityByExternalId(
+    String userId,
+    String source,
+    String externalId,
+  ) async {
+    for (final item in _activities.values) {
+      final a = item.activity;
+      if (a.userId == userId &&
+          a.source == source &&
+          a.externalId == externalId) {
+        return a;
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<Activity?> findOverlappingActivity(
+    String userId,
+    DateTime startUtc,
+    DateTime endUtc, {
+    double minOverlapRatio = 0.6,
+  }) async {
+    final startMs = startUtc.toUtc().millisecondsSinceEpoch;
+    final endMs = endUtc.toUtc().millisecondsSinceEpoch;
+    if (endMs <= startMs) return null;
+    final durNewMs = endMs - startMs;
+    for (final item in _activities.values) {
+      if (item.status != RunStatus.finished) continue;
+      final a = item.activity;
+      if (a.userId != userId || a.mulaiAt == null || a.selesaiAt == null) {
+        continue;
+      }
+      final aStartMs = a.mulaiAt!.toUtc().millisecondsSinceEpoch;
+      final aEndMs = a.selesaiAt!.toUtc().millisecondsSinceEpoch;
+      if (aEndMs <= aStartMs) continue;
+      final overlapMs =
+          (endMs < aEndMs ? endMs : aEndMs) -
+          (startMs > aStartMs ? startMs : aStartMs);
+      if (overlapMs <= 0) continue;
+      final minDurMs = durNewMs < (aEndMs - aStartMs)
+          ? durNewMs
+          : (aEndMs - aStartMs);
+      if (overlapMs / minDurMs >= minOverlapRatio) return a;
+    }
+    return null;
+  }
+
+  @override
+  Future<void> enrichActivityHeartRate(
+    String aktivitasId, {
+    int? avgHrBpm,
+    int? maxHrBpm,
+    String? sourceApp,
+  }) async {
+    final existing = _activities[aktivitasId];
+    if (existing == null) return;
+    final updated = existing.activity.copyWith(
+      avgHrBpm: avgHrBpm ?? existing.activity.avgHrBpm,
+      maxHrBpm: maxHrBpm ?? existing.activity.maxHrBpm,
+      sourceApp: sourceApp ?? existing.activity.sourceApp,
+    );
+    final isDemo = isDemoUserId(updated.userId);
+    _activities[aktivitasId] = LocalActivity(
+      activity: updated,
+      status: existing.status,
+      syncState: isDemo ? existing.syncState : SyncState.pending,
+      statistikApplied: existing.statistikApplied,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    if (!isDemo) {
+      _outbox.removeWhere(
+        (o) =>
+            o.opType == OutboxOp.syncActivity &&
+            o.entityId == aktivitasId &&
+            o.status == SyncState.pending,
+      );
+      _enqueue(
+        userId: updated.userId,
+        opType: OutboxOp.syncActivity,
+        entityId: aktivitasId,
+        payload: updated.toJson(),
+      );
+    }
   }
 
   @override

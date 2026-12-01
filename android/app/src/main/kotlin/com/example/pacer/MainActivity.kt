@@ -13,17 +13,18 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
+import android.os.Bundle
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.ActivityRecognition
 import com.google.android.gms.location.ActivityRecognitionResult
 import com.google.android.gms.location.DetectedActivity
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : FlutterActivity(), SensorEventListener {
+class MainActivity : FlutterFragmentActivity(), SensorEventListener {
     companion object {
         private const val METHOD_CHANNEL = "com.example.pacer/motion"
         private const val ACTIVITY_CHANNEL = "com.example.pacer/motion/activity"
@@ -45,9 +46,22 @@ class MainActivity : FlutterActivity(), SensorEventListener {
     private var lastCumulativeStepCount: Int? = null
     private var monitoring = false
 
+    private var healthConnectBridge: HealthConnectBridge? = null
+    private var bleHeartRateBridge: BleHeartRateBridge? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // Initialize HealthConnectBridge before super.onCreate so its ActivityResultLauncher
+        // registers safely prior to Lifecycle.State.STARTED.
+        healthConnectBridge = HealthConnectBridge(this)
+        bleHeartRateBridge = BleHeartRateBridge(this)
+        super.onCreate(savedInstanceState)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        healthConnectBridge?.register(messenger)
+        bleHeartRateBridge?.register(messenger)
 
         MethodChannel(messenger, METHOD_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
@@ -152,6 +166,9 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                 val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
                 pendingNotificationPermissionResult?.success(granted)
                 pendingNotificationPermissionResult = null
+            }
+            BleHeartRateBridge.BLE_PERMISSION_REQUEST_CODE -> {
+                bleHeartRateBridge?.onRequestPermissionsResult(requestCode, grantResults)
             }
         }
     }
@@ -277,6 +294,8 @@ class MainActivity : FlutterActivity(), SensorEventListener {
 
     override fun onDestroy() {
         stopMonitoring()
+        healthConnectBridge?.dispose()
+        bleHeartRateBridge?.dispose()
         super.onDestroy()
     }
 }

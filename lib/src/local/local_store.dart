@@ -82,6 +82,30 @@ abstract class LocalStore {
     String? validationStatus,
     int? cadenceSpm,
     Map<String, dynamic>? osMotionSummary,
+    int? avgHrBpm,
+    int? maxHrBpm,
+    String source = ActivitySource.pacer,
+    String? sourceApp,
+    String? externalId,
+  });
+
+  // ---- Wearable Deduplication & Enrichment ----
+  Future<Activity?> findActivityByExternalId(
+    String userId,
+    String source,
+    String externalId,
+  );
+  Future<Activity?> findOverlappingActivity(
+    String userId,
+    DateTime startUtc,
+    DateTime endUtc, {
+    double minOverlapRatio = 0.6,
+  });
+  Future<void> enrichActivityHeartRate(
+    String aktivitasId, {
+    int? avgHrBpm,
+    int? maxHrBpm,
+    String? sourceApp,
   });
 
   // ---- Activities, Routes, Statistik & Streaks ----

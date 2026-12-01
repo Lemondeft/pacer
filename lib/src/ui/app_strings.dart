@@ -1057,4 +1057,79 @@ class S {
   static String get coachBoardNoTeamsHint => _en
       ? 'Create a team (or be appointed Coach of a team) to review your members here.'
       : 'Buat tim (atau ditunjuk menjadi Coach di suatu tim) untuk memantau progres anggota di sini.';
+
+  // Smartwatch, Health Connect & BLE Heart Rate
+  static String get smartwatchTitle =>
+      _en ? 'Smartwatch & Sensors' : 'Smartwatch & Sensor';
+  static String get smartwatchSubtitle => _en
+      ? 'Sync watch runs via Health Connect or stream live BPM over Bluetooth'
+      : 'Sinkronkan lari dari jam via Health Connect atau streaming BPM via Bluetooth';
+  static String get healthConnectTitle => 'Health Connect';
+  static String get healthConnectAvailable =>
+      _en ? 'Ready to sync' : 'Siap disinkronkan';
+  static String get healthConnectNotInstalled =>
+      _en ? 'Health Connect not installed' : 'Health Connect belum terpasang';
+  static String get healthConnectUnsupported => _en
+      ? 'Android 8.0+ device required'
+      : 'Membutuhkan perangkat Android 8.0+';
+  static String get healthConnectDemoNote => _en
+      ? 'Demo Mode: simulate smartwatch workouts & live BPM right here.'
+      : 'Mode Demo: simulasikan latihan smartwatch & BPM langsung di sini.';
+  static String get connectHealthConnect =>
+      _en ? 'Connect Health Connect' : 'Hubungkan Health Connect';
+  static String get manageHcPermissions =>
+      _en ? 'Manage Permissions' : 'Kelola Izin';
+  static String get installHealthConnect =>
+      _en ? 'Install Health Connect' : 'Pasang Health Connect';
+  static String get syncWatchNow =>
+      _en ? 'Sync Watch Workouts Now' : 'Sinkronkan Latihan Jam Sekarang';
+  static String get simulateWatchSync =>
+      _en ? 'Simulate Watch Sync' : 'Simulasikan Sinkron Jam';
+  static String get syncingWatch =>
+      _en ? 'Syncing workouts…' : 'Menyinkronkan latihan…';
+  static String get autoExportHealthConnect =>
+      _en ? 'Auto-export Pacer runs to Health Connect' : 'Ekspor otomatis lari Pacer ke Health Connect';
+  static String get autoExportHealthConnectDesc => _en
+      ? 'Saves Pacer workouts, GPS routes, and calories into Android Health Connect'
+      : 'Menyimpan latihan, rute GPS, dan kalori Pacer ke Android Health Connect';
+  static String lastSyncedLabel(String formatted) =>
+      _en ? 'Last synced: $formatted' : 'Terakhir sinkron: $formatted';
+  static String watchSyncSummary(int imported, int enriched, int skipped) {
+    if (imported == 0 && enriched == 0) {
+      return _en
+          ? 'Already up to date ($skipped checked).'
+          : 'Sudah terbaru ($skipped diperiksa).';
+    }
+    return _en
+        ? 'Imported $imported workouts, updated HR on $enriched.'
+        : 'Mengimpor $imported latihan, memperbarui detak jantung pada $enriched latihan.';
+  }
+  static String get bleHrTitle =>
+      _en ? 'Bluetooth Heart Rate Monitor' : 'Monitor Detak Jantung Bluetooth';
+  static String get bleHrSubtitle => _en
+      ? 'Garmin / Coros / Polar HR Broadcast or BLE chest strap (0x180D)'
+      : 'Garmin / Coros / Polar HR Broadcast atau chest strap BLE (0x180D)';
+  static String get scanHrSensors =>
+      _en ? 'Scan HR Sensors' : 'Pindai Sensor Detak Jantung';
+  static String get scanningHrSensors =>
+      _en ? 'Scanning nearby BLE HR devices…' : 'Memindai perangkat HR BLE terdekat…';
+  static String get stopScan => _en ? 'Stop Scan' : 'Hentikan Pindai';
+  static String get simulateBleWatch =>
+      _en ? 'Connect Demo HR Watch' : 'Hubungkan Jam HR Demo';
+  static String get connectLabel => _en ? 'Connect' : 'Hubungkan';
+  static String get disconnectLabel => _en ? 'Disconnect' : 'Putuskan';
+  static String get reconnectLastSensor =>
+      _en ? 'Quick Reconnect' : 'Hubungkan Ulang Cepat';
+  static String get connectedLabel => _en ? 'Connected' : 'Terhubung';
+  static String get bleUnsupportedHint => _en
+      ? 'Live Bluetooth HR scanning runs on Android hardware.'
+      : 'Pemindaian HR Bluetooth langsung berjalan di perangkat Android.';
+  static String get heartRateTitle => _en ? 'Heart Rate' : 'Detak Jantung';
+  static String heartRateMaxSub(int? maxHr) => maxHr == null
+      ? (_en ? 'Average BPM' : 'Rata-rata BPM')
+      : (_en ? 'Peak $maxHr bpm' : 'Puncak $maxHr bpm');
+  static String get bpmUnit => 'bpm';
+  static String get watchBadgeDefault =>
+      _en ? 'Smartwatch' : 'Jam Tangan';
+  static String get pairSensorHint => _en ? 'Sensor' : 'Sensor';
 }

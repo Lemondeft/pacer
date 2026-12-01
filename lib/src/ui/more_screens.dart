@@ -32,6 +32,7 @@ import 'package:pacer/src/tracking/activity_classifier.dart'
 import 'package:pacer/src/tracking/recorder.dart';
 import 'package:pacer/src/tracking/route_map.dart';
 import 'package:pacer/src/update/github_update_service.dart';
+import 'package:pacer/src/wearables/ble_heart_rate_provider.dart';
 import 'package:pacer/supabase.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -41,6 +42,7 @@ import 'coach_board.dart';
 import 'format.dart';
 import 'pacer_glass.dart' show PacerSquircleBorder;
 import 'screens.dart';
+import 'wearables_screen.dart';
 import 'widgets.dart';
 
 /// Figma LOG IN: "Welcome runners !" single line + Username/Password + Log In + divider.
@@ -1242,6 +1244,79 @@ class _RunTrackerScreenState extends State<RunTrackerScreen>
                             ),
                           ),
                           const Spacer(),
+                          if (_recorder.liveHrBpm != null ||
+                              _recorder.hasConnectedHrSensor) ...[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: ShapeDecoration(
+                                color: scheme.card.withValues(alpha: 0.88),
+                                shape: PacerSquircleBorder(
+                                  PacerRadii.md,
+                                  rimColor: scheme.cardTopRim,
+                                  side: BorderSide(
+                                    color: PacerColors.errorRed.withValues(
+                                      alpha: 0.45,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.favorite,
+                                    size: 13,
+                                    color: PacerColors.errorRed,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    _recorder.liveHrBpm != null
+                                        ? '${_recorder.liveHrBpm} BPM'
+                                        : '-- BPM',
+                                    style: GoogleFonts.spaceGrotesk(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: scheme.ink,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                          ] else if (!_started &&
+                              BleHeartRateManager.instance.provider.isSupported) ...[
+                            Container(
+                              width: 36,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color: scheme.card.withValues(alpha: 0.88),
+                                shape: BoxShape.circle,
+                                border: Border.all(color: scheme.cardTopRim),
+                              ),
+                              child: IconButton(
+                                padding: EdgeInsets.zero,
+                                tooltip: S.smartwatchTitle,
+                                onPressed: () async {
+                                  await Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) =>
+                                          const ConnectedDevicesScreen(),
+                                    ),
+                                  );
+                                  if (mounted) setState(() {});
+                                },
+                                icon: Icon(
+                                  Icons.watch_outlined,
+                                  size: 18,
+                                  color: scheme.muted,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                          ],
                           Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 12,
@@ -2002,6 +2077,13 @@ class _RunFinishScreenState extends State<RunFinishScreen> {
         m.elevationGainM.round().toString(),
         'm',
       ),
+      if (summary.avgHrBpm != null)
+        (
+          S.heartRateTitle,
+          S.heartRateMaxSub(summary.maxHrBpm),
+          summary.avgHrBpm.toString(),
+          S.bpmUnit,
+        ),
     ];
   }
 
@@ -2240,6 +2322,10 @@ class _RunFinishScreenState extends State<RunFinishScreen> {
     final effectiveSuggested =
         liveAct?.suggestedSport ?? baseSummary?.suggestedSport;
     final effectiveCadence = liveAct?.cadenceSpm ?? baseSummary?.cadenceSpm;
+    final effectiveAvgHr = liveAct?.avgHrBpm ?? baseSummary?.avgHrBpm;
+    final effectiveMaxHr = liveAct?.maxHrBpm ?? baseSummary?.maxHrBpm;
+    final effectiveSource = liveAct?.source ?? baseSummary?.source ?? ActivitySource.pacer;
+    final effectiveSourceApp = liveAct?.sourceApp ?? baseSummary?.sourceApp;
     final effectiveActivityId =
         widget.aktivitasId ?? baseSummary?.aktivitasId ?? liveAct?.id;
     final summary = baseSummary == null
@@ -2255,6 +2341,10 @@ class _RunFinishScreenState extends State<RunFinishScreen> {
                   suggestedSport: effectiveSuggested,
                   validationStatus: effectiveStatus,
                   cadenceSpm: effectiveCadence,
+                  avgHrBpm: effectiveAvgHr,
+                  maxHrBpm: effectiveMaxHr,
+                  source: effectiveSource,
+                  sourceApp: effectiveSourceApp,
                 ))
         : RunSummary(
             aktivitasId: baseSummary.aktivitasId,
@@ -2269,6 +2359,10 @@ class _RunFinishScreenState extends State<RunFinishScreen> {
             suggestedSport: effectiveSuggested,
             validationStatus: effectiveStatus,
             cadenceSpm: effectiveCadence,
+            avgHrBpm: effectiveAvgHr,
+            maxHrBpm: effectiveMaxHr,
+            source: effectiveSource,
+            sourceApp: effectiveSourceApp,
           );
     final displayTitle = _changed && liveAct != null
         ? '${S.sportName(liveAct.jenis)} ${fmtDate(liveAct.mulaiAt)}'.trim()
@@ -2372,6 +2466,42 @@ class _RunFinishScreenState extends State<RunFinishScreen> {
                           displayTitle,
                           style: TextStyle(fontSize: 24, color: scheme.ink),
                         ),
+                        if (summary != null &&
+                            summary.source != ActivitySource.pacer) ...[
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: scheme.brandAccent.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: scheme.brandAccent.withValues(alpha: 0.45),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.watch_outlined,
+                                  size: 14,
+                                  color: scheme.brandAccent,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  summary.sourceApp ?? S.watchBadgeDefault,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: scheme.ink,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 20),
                         Container(height: 1, color: scheme.border),
                         const SizedBox(height: 20),
@@ -5311,6 +5441,10 @@ class HistoryScreenState extends State<HistoryScreen> {
                 suggestedSport: a.suggestedSport,
                 validationStatus: a.validationStatus,
                 cadenceSpm: a.cadenceSpm,
+                avgHrBpm: a.avgHrBpm,
+                maxHrBpm: a.maxHrBpm,
+                source: a.source,
+                sourceApp: a.sourceApp,
               ),
             ),
           ),
@@ -5328,6 +5462,10 @@ class HistoryScreenState extends State<HistoryScreen> {
         syncState: _isDemo ? null : item.syncState,
         validationStatus: a.validationStatus,
         suggestedSport: a.suggestedSport,
+        sourceLabel: a.isWearableImported
+            ? (a.sourceApp ?? S.watchBadgeDefault)
+            : null,
+        avgHrBpm: a.avgHrBpm,
         onDelete: () async {
           final confirmed = await showDialog<bool>(
             context: context,
@@ -6579,6 +6717,16 @@ class _AccountScreenState extends State<AccountScreen> {
                     label: S.features,
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute(builder: (_) => const FiturScreen()),
+                    ),
+                  ),
+                  _menuRow(
+                    context,
+                    icon: Icons.watch_outlined,
+                    label: S.smartwatchTitle,
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const ConnectedDevicesScreen(),
+                      ),
                     ),
                   ),
                   if (!_isDemo && _peran == 'admin')

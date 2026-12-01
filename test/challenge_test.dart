@@ -394,14 +394,15 @@ void main() {
         final store = await factory.create();
         addTearDown(() => store.close());
 
+        final now = DateTime.now().toUtc();
         final challenge = Challenge(
           id: 'c-store-1',
           jenis: 'lari',
           targetNilai: 5000,
           targetSatuan: 'jarak_m',
           diumumkan: true,
-          waktuMulai: DateTime.utc(2026, 11, 1),
-          waktuSelesai: DateTime.utc(2026, 11, 30),
+          waktuMulai: now.subtract(const Duration(days: 5)),
+          waktuSelesai: now.add(const Duration(days: 25)),
         );
         await store.saveChallenges('u-store', [challenge]);
         final joined = await store.queueJoinChallenge('u-store', 'c-store-1');
@@ -707,6 +708,9 @@ void main() {
       test('${entry.key} enforces 1 active Team + 1 active Solo slot and switches cleanly', () async {
         final store = await entry.value();
         try {
+          final now = DateTime.now().toUtc();
+          final windowStart = now.subtract(const Duration(days: 5));
+          final windowEnd = now.add(const Duration(days: 25));
           final teamA = Challenge(
             id: 'slot-team-a',
             teamId: 't1',
@@ -715,8 +719,8 @@ void main() {
             targetNilai: 10000,
             targetSatuan: 'jarak_m',
             diumumkan: true,
-            waktuMulai: DateTime.utc(2026, 11, 1),
-            waktuSelesai: DateTime.utc(2026, 11, 30),
+            waktuMulai: windowStart,
+            waktuSelesai: windowEnd,
           );
           final teamB = Challenge(
             id: 'slot-team-b',
@@ -726,8 +730,8 @@ void main() {
             targetNilai: 15000,
             targetSatuan: 'jarak_m',
             diumumkan: true,
-            waktuMulai: DateTime.utc(2026, 11, 1),
-            waktuSelesai: DateTime.utc(2026, 11, 30),
+            waktuMulai: windowStart,
+            waktuSelesai: windowEnd,
           );
           final solo1 = Challenge(
             id: 'slot-solo-1',
@@ -736,8 +740,8 @@ void main() {
             targetNilai: 5000,
             targetSatuan: 'jarak_m',
             diumumkan: true,
-            waktuMulai: DateTime.utc(2026, 11, 1),
-            waktuSelesai: DateTime.utc(2026, 11, 30),
+            waktuMulai: windowStart,
+            waktuSelesai: windowEnd,
           );
           await store.saveChallenges('u-slot', [teamA, teamB, solo1]);
           await store.queueJoinChallenge('u-slot', teamA.id);

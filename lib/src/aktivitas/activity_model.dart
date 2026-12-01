@@ -10,6 +10,15 @@ const List<String> aktivitasJenis = <String>[
   'berjalan',
 ];
 
+/// Origin source identifiers for `aktivitas.source`.
+abstract final class ActivitySource {
+  static const String pacer = 'pacer';
+  static const String healthConnect = 'health_connect';
+  static const String appleHealth = 'apple_health';
+  static const String bleSensor = 'ble_sensor';
+  static const String wearOs = 'wear_os';
+}
+
 /// One tracked workout row (public.aktivitas).
 class Activity {
   final String id;
@@ -37,6 +46,19 @@ class Activity {
   /// Per-session compact motion telemetry summary uploaded for Layer 5 audit.
   final Map<String, dynamic>? osMotionSummary;
 
+  /// Average and peak heart rate (BPM) captured from a watch or BLE HR strap.
+  final int? avgHrBpm;
+  final int? maxHrBpm;
+
+  /// Origin of this activity (`pacer`, `health_connect`, `apple_health`, `ble_sensor`, `wear_os`).
+  final String source;
+
+  /// Originating companion app / wearable sensor label (e.g. "Samsung Health", "Polar H10").
+  final String? sourceApp;
+
+  /// Provider-specific record ID used for deduplicating wearable sync imports.
+  final String? externalId;
+
   const Activity({
     required this.id,
     required this.userId,
@@ -50,12 +72,19 @@ class Activity {
     this.validationStatus,
     this.cadenceSpm,
     this.osMotionSummary,
+    this.avgHrBpm,
+    this.maxHrBpm,
+    this.source = ActivitySource.pacer,
+    this.sourceApp,
+    this.externalId,
   });
 
   bool get isFlagged =>
       validationStatus == 'flagged_ride' ||
       validationStatus == 'flagged_mismatch' ||
       validationStatus == 'flagged_vehicle';
+
+  bool get isWearableImported => source != ActivitySource.pacer;
 
   Activity copyWith({
     String? id,
@@ -74,6 +103,15 @@ class Activity {
     bool clearCadenceSpm = false,
     Map<String, dynamic>? osMotionSummary,
     bool clearOsMotionSummary = false,
+    int? avgHrBpm,
+    bool clearAvgHrBpm = false,
+    int? maxHrBpm,
+    bool clearMaxHrBpm = false,
+    String? source,
+    String? sourceApp,
+    bool clearSourceApp = false,
+    String? externalId,
+    bool clearExternalId = false,
   }) => Activity(
     id: id ?? this.id,
     userId: userId ?? this.userId,
@@ -93,6 +131,11 @@ class Activity {
     osMotionSummary: clearOsMotionSummary
         ? null
         : (osMotionSummary ?? this.osMotionSummary),
+    avgHrBpm: clearAvgHrBpm ? null : (avgHrBpm ?? this.avgHrBpm),
+    maxHrBpm: clearMaxHrBpm ? null : (maxHrBpm ?? this.maxHrBpm),
+    source: source ?? this.source,
+    sourceApp: clearSourceApp ? null : (sourceApp ?? this.sourceApp),
+    externalId: clearExternalId ? null : (externalId ?? this.externalId),
   );
 
   factory Activity.fromJson(Map<String, dynamic> json) {
@@ -114,6 +157,11 @@ class Activity {
       validationStatus: json['validation_status'] as String?,
       cadenceSpm: (json['cadence_spm'] as num?)?.toInt(),
       osMotionSummary: motionSummary,
+      avgHrBpm: (json['avg_hr_bpm'] as num?)?.toInt(),
+      maxHrBpm: (json['max_hr_bpm'] as num?)?.toInt(),
+      source: (json['source'] as String?) ?? ActivitySource.pacer,
+      sourceApp: json['source_app'] as String?,
+      externalId: json['external_id'] as String?,
     );
   }
 
@@ -130,6 +178,11 @@ class Activity {
     if (validationStatus != null) 'validation_status': validationStatus,
     if (cadenceSpm != null) 'cadence_spm': cadenceSpm,
     if (osMotionSummary != null) 'os_motion_summary': osMotionSummary,
+    if (avgHrBpm != null) 'avg_hr_bpm': avgHrBpm,
+    if (maxHrBpm != null) 'max_hr_bpm': maxHrBpm,
+    if (source != ActivitySource.pacer) 'source': source,
+    if (sourceApp != null) 'source_app': sourceApp,
+    if (externalId != null) 'external_id': externalId,
   };
 }
 
@@ -142,6 +195,7 @@ class RutePoint {
   final double? elevasiM;
   final double? kecepatanMs;
   final DateTime? direkamAt;
+  final int? hrBpm;
 
   const RutePoint({
     required this.aktivitasId,
@@ -151,6 +205,7 @@ class RutePoint {
     this.elevasiM,
     this.kecepatanMs,
     this.direkamAt,
+    this.hrBpm,
   });
 
   factory RutePoint.fromJson(Map<String, dynamic> json) => RutePoint(
@@ -161,6 +216,7 @@ class RutePoint {
     elevasiM: jsonToDouble(json['elevasi_m']),
     kecepatanMs: jsonToDouble(json['kecepatan_ms']),
     direkamAt: _parseDate(json['direkam_at']),
+    hrBpm: (json['hr_bpm'] as num?)?.toInt(),
   );
 
   Map<String, dynamic> toJson() => {
@@ -171,6 +227,7 @@ class RutePoint {
     'elevasi_m': elevasiM,
     'kecepatan_ms': kecepatanMs,
     'direkam_at': _iso(direkamAt),
+    if (hrBpm != null) 'hr_bpm': hrBpm,
   };
 }
 

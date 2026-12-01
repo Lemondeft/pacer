@@ -22,7 +22,7 @@ class SqliteLocalStore implements LocalStore {
 
   SqliteLocalStore._(this._db);
 
-  static const int schemaVersion = 6;
+  static const int schemaVersion = 7;
 
   /// Opens or creates the offline SQLite database at [path] (or
   /// `inMemoryDatabasePath` in tests) using the supplied [factory].
@@ -94,6 +94,27 @@ class SqliteLocalStore implements LocalStore {
           if (oldVersion < 6) {
             await _addColumnIfMissing(db, 'teams', 'expires_at', 'TEXT');
           }
+          if (oldVersion < 7) {
+            await _addColumnIfMissing(db, 'activities', 'avg_hr_bpm', 'INTEGER');
+            await _addColumnIfMissing(db, 'activities', 'max_hr_bpm', 'INTEGER');
+            await _addColumnIfMissing(
+              db,
+              'activities',
+              'source',
+              "TEXT NOT NULL DEFAULT 'pacer'",
+            );
+            await _addColumnIfMissing(db, 'activities', 'source_app', 'TEXT');
+            await _addColumnIfMissing(db, 'activities', 'external_id', 'TEXT');
+            await _addColumnIfMissing(db, 'route_points', 'hr_bpm', 'INTEGER');
+            final actCols = await db.rawQuery('PRAGMA table_info(activities)');
+            if (actCols.isNotEmpty) {
+              await db.execute('''
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_activities_external
+                  ON activities (user_id, source, external_id)
+                  WHERE external_id IS NOT NULL
+              ''');
+            }
+          }
         },
       ),
     );
@@ -144,6 +165,11 @@ class SqliteLocalStore implements LocalStore {
         validation_status TEXT,
         cadence_spm INTEGER,
         os_motion_summary_json TEXT,
+        avg_hr_bpm INTEGER,
+        max_hr_bpm INTEGER,
+        source TEXT NOT NULL DEFAULT 'pacer',
+        source_app TEXT,
+        external_id TEXT,
         status TEXT NOT NULL,
         sync_state TEXT NOT NULL,
         statistik_applied INTEGER NOT NULL DEFAULT 0,
@@ -154,6 +180,11 @@ class SqliteLocalStore implements LocalStore {
       'CREATE INDEX idx_activities_user ON activities (user_id, status, mulai_at DESC)',
     );
     await db.execute('''
+      CREATE UNIQUE INDEX idx_activities_external
+        ON activities (user_id, source, external_id)
+        WHERE external_id IS NOT NULL
+    ''');
+    await db.execute('''
       CREATE TABLE route_points (
         aktivitas_id TEXT NOT NULL,
         urutan INTEGER NOT NULL,
@@ -162,6 +193,7 @@ class SqliteLocalStore implements LocalStore {
         elevasi_m REAL,
         kecepatan_ms REAL,
         direkam_at TEXT,
+        hr_bpm INTEGER,
         PRIMARY KEY (aktivitas_id, urutan),
         FOREIGN KEY (aktivitas_id) REFERENCES activities (id) ON DELETE CASCADE
       )
@@ -775,6 +807,11 @@ class SqliteLocalStore implements LocalStore {
     String? validationStatus,
     int? cadenceSpm,
     Map<String, dynamic>? osMotionSummary,
+    int? avgHrBpm,
+    int? maxHrBpm,
+    String source = ActivitySource.pacer,
+    String? sourceApp,
+    String? externalId,
   }) async {
     final activity = Activity(
       id: id,
@@ -789,6 +826,11 @@ class SqliteLocalStore implements LocalStore {
       validationStatus: validationStatus,
       cadenceSpm: cadenceSpm,
       osMotionSummary: osMotionSummary,
+      avgHrBpm: avgHrBpm,
+      maxHrBpm: maxHrBpm,
+      source: source,
+      sourceApp: sourceApp,
+      externalId: externalId,
     );
     await _db.transaction((txn) async {
       await txn.insert('activities', {
@@ -829,6 +871,129 @@ class SqliteLocalStore implements LocalStore {
       }
     });
     return activity;
+  }
+
+  @override
+  Future<Activity?> findActivityByExternalId(
+    String userId,
+    String source,
+    String externalId,
+  ) async {
+    final rows = await _db.query(
+      'activities',
+      where: 'user_id = ? AND source = ? AND external_id = ?',
+      whereArgs: [userId, source, externalId],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : _localActivityFromRow(rows.first).activity;
+  }
+
+  @override
+  Future<Activity?> findOverlappingActivity(
+    String userId,
+    DateTime startUtc,
+    DateTime endUtc, {
+    double minOverlapRatio = 0.6,
+  }) async {
+    final start = startUtc.toUtc();
+    final end = endUtc.toUtc();
+    if (!end.isAfter(start)) return null;
+    final rows = await _db.query(
+      'activities',
+      where:
+          'user_id = ? AND status = ? AND mulai_at < ? AND selesai_at IS NOT NULL AND selesai_at > ?',
+      whereArgs: [
+        userId,
+        'finished',
+        end.toIso8601String(),
+        start.toIso8601String(),
+      ],
+      orderBy: 'mulai_at DESC',
+      limit: 20,
+    );
+    final startMs = start.millisecondsSinceEpoch;
+    final endMs = end.millisecondsSinceEpoch;
+    final durNewMs = endMs - startMs;
+    for (final row in rows) {
+      final a = _localActivityFromRow(row).activity;
+      if (a.mulaiAt == null || a.selesaiAt == null) continue;
+      final aStartMs = a.mulaiAt!.toUtc().millisecondsSinceEpoch;
+      final aEndMs = a.selesaiAt!.toUtc().millisecondsSinceEpoch;
+      if (aEndMs <= aStartMs) continue;
+      final overlapMs =
+          (endMs < aEndMs ? endMs : aEndMs) -
+          (startMs > aStartMs ? startMs : aStartMs);
+      if (overlapMs <= 0) continue;
+      final minDurMs = durNewMs < (aEndMs - aStartMs)
+          ? durNewMs
+          : (aEndMs - aStartMs);
+      if (overlapMs / minDurMs >= minOverlapRatio) return a;
+    }
+    return null;
+  }
+
+  @override
+  Future<void> enrichActivityHeartRate(
+    String aktivitasId, {
+    int? avgHrBpm,
+    int? maxHrBpm,
+    String? sourceApp,
+  }) async {
+    await _db.transaction((txn) async {
+      final rows = await txn.query(
+        'activities',
+        where: 'id = ?',
+        whereArgs: [aktivitasId],
+        limit: 1,
+      );
+      if (rows.isEmpty) return;
+      final existing = _localActivityFromRow(rows.first).activity;
+      final updated = existing.copyWith(
+        avgHrBpm: avgHrBpm ?? existing.avgHrBpm,
+        maxHrBpm: maxHrBpm ?? existing.maxHrBpm,
+        sourceApp: sourceApp ?? existing.sourceApp,
+      );
+      final isDemo = isDemoUserId(updated.userId);
+      final patch = <String, Object?>{
+        'updated_at': _nowIso(),
+        'avg_hr_bpm': ?avgHrBpm,
+        'max_hr_bpm': ?maxHrBpm,
+        'source_app': ?sourceApp,
+        if (!isDemo) 'sync_state': 'pending',
+      };
+      await txn.update(
+        'activities',
+        patch,
+        where: 'id = ?',
+        whereArgs: [aktivitasId],
+      );
+      if (!isDemo) {
+        final existingOutbox = await txn.query(
+          'sync_outbox',
+          where: 'op_type = ? AND entity_id = ? AND status = ?',
+          whereArgs: [OutboxOp.syncActivity, aktivitasId, 'pending'],
+          limit: 1,
+        );
+        if (existingOutbox.isNotEmpty) {
+          await txn.update(
+            'sync_outbox',
+            {'payload_json': jsonEncode(updated.toJson())},
+            where: 'id = ?',
+            whereArgs: [existingOutbox.first['id']],
+          );
+        } else {
+          await txn.insert('sync_outbox', {
+            'user_id': updated.userId,
+            'op_type': OutboxOp.syncActivity,
+            'entity_id': aktivitasId,
+            'payload_json': jsonEncode(updated.toJson()),
+            'status': 'pending',
+            'attempts': 0,
+            'created_at': _nowIso(),
+          });
+        }
+      }
+    });
   }
 
   @override
@@ -2378,6 +2543,7 @@ class SqliteLocalStore implements LocalStore {
     final json = Map<String, Object?>.from(a.toJson());
     json.remove('challenge_ids');
     json.remove('os_motion_summary');
+    json['source'] = a.source;
     json['challenge_ids_json'] =
         a.challengeIds == null ? null : jsonEncode(a.challengeIds);
     json['os_motion_summary_json'] =

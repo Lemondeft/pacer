@@ -379,14 +379,15 @@ void main() {
     });
 
     test('offline join + offline workout syncs join createdAt and recomputes challenge progress without double-counting', () async {
+      final now = DateTime.now().toUtc();
       final challenge = Challenge(
         id: 'chal-sync-1',
         jenis: 'lari',
         targetNilai: 5000,
         targetSatuan: 'jarak_m',
         diumumkan: true,
-        waktuMulai: DateTime.utc(2026, 11, 1),
-        waktuSelesai: DateTime.utc(2026, 11, 30),
+        waktuMulai: now.subtract(const Duration(days: 5)),
+        waktuSelesai: now.add(const Duration(days: 25)),
       );
       await store.saveChallenges('user-sync-1', [challenge]);
       final localJoin = await store.queueJoinChallenge(

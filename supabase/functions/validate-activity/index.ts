@@ -325,6 +325,11 @@ function classifyServerVerdict(params: {
   gapP90Kmh: number;
   maxUpGrade: number;
   totalDurationS: number;
+  hasRouteSegments: boolean;
+  fallbackDurasiS: number;
+  fallbackJarakM: number;
+  avgHrBpm: number | null;
+  source: string;
   osrm: { matched: boolean; highConfidenceRoad: boolean };
 }): Verdict {
   const reasons: string[] = [];
@@ -340,6 +345,11 @@ function classifyServerVerdict(params: {
     gapP90Kmh,
     maxUpGrade,
     totalDurationS,
+    hasRouteSegments,
+    fallbackDurasiS,
+    fallbackJarakM,
+    avgHrBpm,
+    source,
     osrm,
   } = params;
 
@@ -349,6 +359,60 @@ function classifyServerVerdict(params: {
       suggestedSport: null,
       score: 0.1,
       reasons: ["duration_under_60s"],
+    };
+  }
+
+  // Fallback audit for GPS-less sessions (e.g. indoor/treadmill watch sync
+  // or Health Connect sessions imported without an ExerciseRoute).
+  if (!hasRouteSegments) {
+    const aggKmh =
+      fallbackDurasiS > 0 && fallbackJarakM > 0
+        ? (fallbackJarakM / fallbackDurasiS) * 3.6
+        : 0;
+    if (
+      (jenis !== "bersepeda" && aggKmh > 45) ||
+      (jenis === "bersepeda" && aggKmh > 75)
+    ) {
+      return {
+        validationStatus: "flagged_vehicle",
+        suggestedSport: null,
+        score: 0.92,
+        reasons: [`no_route_vehicle_speed=${aggKmh.toFixed(1)}kmh`],
+      };
+    }
+    if (jenis === "berjalan" && fallbackDurasiS >= 120 && aggKmh >= 10.5) {
+      return {
+        validationStatus: "flagged_mismatch",
+        suggestedSport: aggKmh >= 13 ? "lari" : "joging",
+        score: 0.78,
+        reasons: [`no_route_walk_speed_high=${aggKmh.toFixed(1)}kmh`],
+      };
+    }
+    if (
+      (jenis === "lari" || jenis === "joging") &&
+      fallbackDurasiS >= 120 &&
+      aggKmh >= 24.5
+    ) {
+      return {
+        validationStatus: "flagged_ride",
+        suggestedSport: "bersepeda",
+        score: 0.85,
+        reasons: [`no_route_run_speed_high=${aggKmh.toFixed(1)}kmh`],
+      };
+    }
+    const noRouteReasons = [
+      source === "pacer"
+        ? "no_route_summary_verified"
+        : "wearable_no_route_verified",
+    ];
+    if (avgHrBpm != null && avgHrBpm >= 110) {
+      noRouteReasons.push("hr_corroborated");
+    }
+    return {
+      validationStatus: "verified",
+      suggestedSport: null,
+      score: 0.15,
+      reasons: noRouteReasons,
     };
   }
 
@@ -371,7 +435,10 @@ function classifyServerVerdict(params: {
 
   // 2. Foot sports (berjalan / joging / lari) claimed.
   if (jenis === "berjalan" || jenis === "joging" || jenis === "lari") {
-    const nonRunningCadence = cadenceSpm == null || cadenceSpm < 115;
+    const lowHrRideHint =
+      p90Kmh >= 22 && avgHrBpm != null && avgHrBpm < 95;
+    const nonRunningCadence =
+      cadenceSpm == null || cadenceSpm < 115 || lowHrRideHint;
     const cyclingBursts = Number(osMotionSummary?.cycling_burst_windows ?? 0);
     const bikeOsWindows = Number(osMotionSummary?.bike_os_windows ?? 0);
     const peakWinCadence = osMotionSummary?.peak_window_cadence_spm ??
@@ -400,6 +467,7 @@ function classifyServerVerdict(params: {
     ) {
       reasons.push(`p90=${p90Kmh.toFixed(1)}kmh`);
       reasons.push(`sustained_120s=${sustained120sMaxKmh.toFixed(1)}kmh`);
+      if (lowHrRideHint) reasons.push("low_hr_for_claimed_run");
       if (greyZoneBike) reasons.push("grey_zone_cycling_signature");
       if (osrm.matched) reasons.push("osrm_road_corridor");
       return {
@@ -478,11 +546,15 @@ function classifyServerVerdict(params: {
     }
   }
 
+  const verifiedReasons = ["kinematics_consistent"];
+  if (avgHrBpm != null && avgHrBpm >= 135 && jenis !== "bersepeda") {
+    verifiedReasons.push("hr_corroborated");
+  }
   return {
     validationStatus: "verified",
     suggestedSport: null,
     score: 0.15,
-    reasons: ["kinematics_consistent"],
+    reasons: verifiedReasons,
   };
 }
 
@@ -548,7 +620,9 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   const { data: activity, error: actErr } = await admin
     .from("aktivitas")
-    .select("id, user_id, jenis, durasi_s, jarak_m, cadence_spm, os_motion_summary, validation_status")
+    .select(
+      "id, user_id, jenis, durasi_s, jarak_m, cadence_spm, os_motion_summary, validation_status, avg_hr_bpm, max_hr_bpm, source",
+    )
     .eq("id", aktivitasId)
     .maybeSingle();
 
@@ -597,6 +671,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
     gapP90Kmh: metrics.gapP90Kmh,
     maxUpGrade: metrics.maxUpGrade,
     totalDurationS: metrics.totalDurationS || Number(activity.durasi_s ?? 0),
+    hasRouteSegments: metrics.segments.length >= 2,
+    fallbackDurasiS: Number(activity.durasi_s ?? 0),
+    fallbackJarakM: Number(activity.jarak_m ?? 0),
+    avgHrBpm: (activity.avg_hr_bpm as number | null) ?? null,
+    source: (activity.source as string | null) ?? "pacer",
     osrm,
   });
 
